@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LinkGuard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; }
+    form { display: flex; gap: 8px; }
+    input { flex: 1; padding: 10px; font-size: 16px; }
+    button { padding: 10px 20px; font-size: 16px; cursor: pointer; }
+    #badge { display: inline-block; padding: 8px 16px; border-radius: 20px; color: #fff; font-weight: 600; }
+    .Low { background: #1b7f4b; } .Medium { background: #a86400; } .High { background: #b3261e; }
+    .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+    .card { flex: 1; min-width: 180px; border: 1px solid #ccc; border-radius: 8px; padding: 12px; }
+    small, footer { color: #666; }
+    footer { margin-top: 32px; border-top: 1px solid #ddd; padding-top: 12px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>LinkGuard</h1>
+  <form id="form">
+    <input id="link" placeholder="Paste a link or domain" required>
+    <button id="button">Check</button>
+  </form>
+  <p id="message" role="status"></p>
+
+  <section id="result" hidden>
+    <span id="badge"></span>
+    <div class="cards">
+      <div class="card"><small>Domain age</small><div id="domain"></div></div>
+      <div class="card"><small>Certificate</small><div id="cert"></div></div>
+      <div class="card"><small>Domain ending</small><div id="ending"></div></div>
+    </div>
+    <h2>Reasons</h2>
+    <ul id="reasons"></ul>
+  </section>
+
+  <p><small>These are risk indicators, not a final verdict.</small></p>
+  <footer>Pod: {{ infra.pod }} | Zone: {{ infra.zone }} | Version: {{ infra.version }}</footer>
+
+  <script>
+    const el = id => document.getElementById(id);
+    const days = n => n === null ? "Unknown" : n + " days";
+
+    el("form").addEventListener("submit", async event => {
+      event.preventDefault();
+      el("result").hidden = true;
+      el("message").textContent = "Checking...";
+      el("button").disabled = true;
+      try {
+        const reply = await fetch("/api/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ link: el("link").value })
+        });
+        if (reply.status === 429) throw new Error("Too many requests. Please wait.");
+        const data = await reply.json();
+        if (!reply.ok) throw new Error(data.error);
+        show(data);
+        el("message").textContent = "Result for " + data.host;
+      } catch (problem) {
+        el("message").textContent = problem.message;
+      } finally {
+        el("button").disabled = false;
+      }
+    });
+
+    // textContent only: user-supplied text is never treated as HTML.
+    function show(data) {
+      el("badge").textContent = data.level + " risk (" + data.score + "/100)";
+      el("badge").className = data.level;
+      el("domain").textContent = days(data.domain_age_days);
+      el("cert").textContent = days(data.cert_age_days) + ", " + (data.cert_issuer || "issuer unknown");
+      el("ending").textContent = data.ending ? "." + data.ending : "None";
+      const items = data.reasons.length
+        ? data.reasons.map(r => r.text + " (+" + r.points + ")")
+        : ["No red flags found by these checks."];
+      el("reasons").replaceChildren(...items.map(text => {
+        const li = document.createElement("li");
+        li.textContent = text;
+        return li;
+      }));
+      el("result").hidden = false;
+    }
+  </script>
+</body>
+</html>

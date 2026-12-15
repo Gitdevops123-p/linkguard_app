@@ -1,0 +1,167 @@
+"""RDAP, certificate and rule checks, plus scoring."""
+import ipaddress
+import socket
+import ssl
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+
+import requests
+import tldextract
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+
+from safety import parse_link, safe_ip
+
+# Use the suffix list bundled with tldextract (no download at runtime).
+extract = tldextract.TLDExtract(suffix_list_urls=())
+
+RISKY_ENDINGS = {"tk", "ml", "ga", "cf", "gq", "top", "xyz", "zip", "mov", "click", "icu"}
+KEYWORDS = ["login", "verify", "secure", "update", "account", "banking", "password", "wallet"]
+BRANDS = ["google", "paypal", "amazon", "microsoft", "apple", "facebook",
+          "instagram", "netflix", "flipkart", "paytm", "hdfcbank", "icicibank"]
+
+
+def days_since(moment):
+    return (datetime.now(timezone.utc) - moment).days
+
+
+def parse_date(value):
+    moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def rdap_lookup(domain):
+    """Return domain age and days to expiry. None means unknown."""
+    info = {"age_days": None, "expires_in_days": None}
+    try:
+        reply = requests.get(f"https://rdap.org/domain/{domain}", timeout=6)
+        reply.raise_for_status()
+        for event in reply.json().get("events", []):
+            if event.get("eventAction") == "registration":
+                info["age_days"] = days_since(parse_date(event["eventDate"]))
+            elif event.get("eventAction") == "expiration":
+                info["expires_in_days"] = -days_since(parse_date(event["eventDate"]))
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return info
+
+
+def handshake(ip, host, context):
+    with socket.create_connection((ip, 443), timeout=5) as sock:
+        with context.wrap_socket(sock, server_hostname=host) as tls:
+            return tls.getpeercert(binary_form=True)
+
+
+def certificate_info(ip, host):
+    """Return certificate age, issuer and whether it is trusted."""
+    info = {"reachable": False, "trusted": None, "age_days": None, "issuer": None}
+    try:
+        try:
+            der = handshake(ip, host, ssl.create_default_context())
+            info["trusted"] = True
+        except ssl.SSLCertVerificationError:
+            # Read the bad certificate anyway. No data is sent over this connection.
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            der = handshake(ip, host, context)
+            info["trusted"] = False
+        info["reachable"] = True
+        cert = x509.load_der_x509_certificate(der)
+        info["age_days"] = days_since(cert.not_valid_before_utc)
+        names = (cert.issuer.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)
+                 or cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME))
+        info["issuer"] = names[0].value if names else None
+    except (OSError, ValueError):
+        pass
+    return info
+
+
+def is_ip(host):
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return False
+
+
+def lookalike(host, label):
+    """Return a reason if the host seems to imitate a well-known brand."""
+    if label in BRANDS:
+        return None
+    for token in host.replace("-", ".").split("."):
+        plain = token.translate(str.maketrans("013", "ole"))
+        for brand in BRANDS:
+            if token == brand:
+                return f"Uses the name '{brand}' on a different domain"
+            if plain == brand or (len(token) >= 5 and SequenceMatcher(None, token, brand).ratio() >= 0.85):
+                return f"'{token}' looks like '{brand}'"
+    return None
+
+
+def rule_checks(host, parts, label, ending):
+    flags = []
+    if is_ip(host):
+        flags.append(("Uses an IP address instead of a domain name", 30))
+    else:
+        imitation = lookalike(host, label)
+        if imitation:
+            flags.append((imitation, 35))
+        if ending.split(".")[-1] in RISKY_ENDINGS:
+            flags.append((f"Domain ending .{ending} is often abused", 15))
+        if "xn--" in host:
+            flags.append(("Uses special characters that can imitate other letters", 25))
+        if len(extract(host).subdomain.split(".")) >= 3:
+            flags.append(("Unusually many subdomains", 10))
+    if "@" in parts.netloc:
+        flags.append(("Link contains '@', which can hide the real destination", 20))
+    text = (host + parts.path).lower()
+    found = [word for word in KEYWORDS if word in text]
+    if found:
+        flags.append(("Suspicious words: " + ", ".join(found), min(10 * len(found), 20)))
+    return flags
+
+
+def age_flags(domain, cert):
+    flags = []
+    age, expiry = domain["age_days"], domain["expires_in_days"]
+    if age is not None and age < 30:
+        flags.append(("Domain was registered less than 30 days ago", 35))
+    elif age is not None and age < 180:
+        flags.append(("Domain was registered less than 6 months ago", 20))
+    if expiry is not None and expiry < 30:
+        flags.append(("Domain expires within 30 days", 10))
+    if not cert["reachable"]:
+        flags.append(("No working HTTPS connection", 20))
+    elif not cert["trusted"]:
+        flags.append(("Certificate is not trusted", 40))
+    elif cert["age_days"] is not None and cert["age_days"] < 7:
+        flags.append(("Certificate was issued less than 7 days ago", 10))
+    return flags
+
+
+def level_for(score):
+    return "High" if score >= 60 else "Medium" if score >= 30 else "Low"
+
+
+def assess(text):
+    host, parts = parse_link(text)
+    ip = safe_ip(host)  # must pass before any connection is made
+    name = extract(host)
+    registered = f"{name.domain}.{name.suffix}" if name.domain and name.suffix else None
+
+    domain = rdap_lookup(registered) if registered else {"age_days": None, "expires_in_days": None}
+    cert = certificate_info(ip, host)
+    flags = rule_checks(host, parts, name.domain, name.suffix) + age_flags(domain, cert)
+    score = min(sum(points for _, points in flags), 100)
+
+    return {
+        "host": host,
+        "score": score,
+        "level": level_for(score),
+        "domain_age_days": domain["age_days"],
+        "cert_age_days": cert["age_days"],
+        "cert_issuer": cert["issuer"],
+        "ending": name.suffix or None,
+        "reasons": [{"text": reason, "points": points} for reason, points in flags],
+    }
