@@ -10,7 +10,7 @@ import tldextract
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 
-from safety import parse_link, safe_ip
+from safety import DomainNotFound, parse_link, safe_ip
 
 # Use the suffix list bundled with tldextract (no download at runtime).
 extract = tldextract.TLDExtract(suffix_list_urls=())
@@ -122,7 +122,7 @@ def rule_checks(host, parts, label, ending):
     return flags
 
 
-def age_flags(domain, cert):
+def age_flags(domain, cert, resolves):
     flags = []
     age, expiry = domain["age_days"], domain["expires_in_days"]
     if age is not None and age < 30:
@@ -131,7 +131,9 @@ def age_flags(domain, cert):
         flags.append(("Domain was registered less than 6 months ago", 20))
     if expiry is not None and expiry < 30:
         flags.append(("Domain expires within 30 days", 10))
-    if not cert["reachable"]:
+    if not resolves:
+        flags.append(("Domain does not resolve: it may be fake, new or taken down", 15))
+    elif not cert["reachable"]:
         flags.append(("No working HTTPS connection", 20))
     elif not cert["trusted"]:
         flags.append(("Certificate is not trusted", 40))
@@ -146,22 +148,29 @@ def level_for(score):
 
 def assess(text):
     host, parts = parse_link(text)
-    ip = safe_ip(host)  # must pass before any connection is made
+    try:
+        ip = safe_ip(host)  # must pass before any connection is made
+    except DomainNotFound:
+        ip = None  # not live, but the name itself can still be judged
     name = extract(host)
     registered = f"{name.domain}.{name.suffix}" if name.domain and name.suffix else None
 
+    empty_cert = {"reachable": False, "trusted": None, "age_days": None, "issuer": None}
     domain = rdap_lookup(registered) if registered else {"age_days": None, "expires_in_days": None}
-    cert = certificate_info(ip, host)
-    flags = rule_checks(host, parts, name.domain, name.suffix) + age_flags(domain, cert)
+    cert = certificate_info(ip, host) if ip else empty_cert
+    flags = rule_checks(host, parts, name.domain, name.suffix) + age_flags(domain, cert, ip is not None)
     score = min(sum(points for _, points in flags), 100)
 
     return {
         "host": host,
         "score": score,
         "level": level_for(score),
+        "resolves": ip is not None,
         "domain_age_days": domain["age_days"],
         "cert_age_days": cert["age_days"],
         "cert_issuer": cert["issuer"],
+        "cert_trusted": cert["trusted"],
         "ending": name.suffix or None,
+        "ending_risky": bool(name.suffix) and name.suffix.split(".")[-1] in RISKY_ENDINGS,
         "reasons": [{"text": reason, "points": points} for reason, points in flags],
     }

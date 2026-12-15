@@ -4,6 +4,10 @@ import socket
 from urllib.parse import urlsplit
 
 
+class DomainNotFound(ValueError):
+    pass
+
+
 def parse_link(text):
     """Return (host, parsed_url) for a link or a bare domain."""
     text = (text or "").strip()
@@ -28,7 +32,7 @@ def safe_ip(host):
     try:
         results = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except (socket.gaierror, UnicodeError):
-        raise ValueError("Domain not found")
+        raise DomainNotFound("Domain not found")
     # Try IPv4 first: many home networks have no working IPv6.
     results.sort(key=lambda r: r[0] != socket.AF_INET)
     ips = [r[4][0] for r in results]

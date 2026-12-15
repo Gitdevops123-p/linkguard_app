@@ -1,88 +1,296 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LinkGuard</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; }
-    form { display: flex; gap: 8px; }
-    input { flex: 1; padding: 10px; font-size: 16px; }
-    button { padding: 10px 20px; font-size: 16px; cursor: pointer; }
-    #badge { display: inline-block; padding: 8px 16px; border-radius: 20px; color: #fff; font-weight: 600; }
-    .Low { background: #1b7f4b; } .Medium { background: #a86400; } .High { background: #b3261e; }
-    .cards { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
-    .card { flex: 1; min-width: 180px; border: 1px solid #ccc; border-radius: 8px; padding: 12px; }
-    small, footer { color: #666; }
-    footer { margin-top: 32px; border-top: 1px solid #ddd; padding-top: 12px; font-size: 13px; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LinkGuard | URL Risk Assessment</title>
+<style>
+  :root {
+    --bg: #0b1020; --panel: #121a30; --panel2: #18223d; --line: #26345a;
+    --text: #e8ecf8; --muted: #8e9bc0; --accent: #4f8cff; --accent2: #7c5cff;
+    --low: #2ecc8f; --med: #f5a623; --high: #ff5c6c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; color: var(--text); min-height: 100vh;
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(79,140,255,.22), transparent 60%),
+      radial-gradient(800px 500px at 95% 0%, rgba(124,92,255,.18), transparent 55%),
+      var(--bg);
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 20px 40px; }
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: .2px; }
+  .brand svg { width: 30px; height: 30px; }
+  .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); padding: 5px 10px; border-radius: 999px; }
+
+  .hero { text-align: center; padding: 34px 0 26px; }
+  .hero h1 { font-size: clamp(28px, 5vw, 44px); margin: 0 0 10px; line-height: 1.15; }
+  .hero h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero p { color: var(--muted); margin: 0 auto 26px; max-width: 560px; line-height: 1.5; }
+
+  form { display: flex; gap: 10px; max-width: 720px; margin: 0 auto; padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,.35); }
+  form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79,140,255,.25), 0 10px 40px rgba(0,0,0,.35); }
+  input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); font-size: 17px; padding: 12px 14px; }
+  input::placeholder { color: #5f6d93; }
+  button { border: 0; cursor: pointer; font-size: 16px; font-weight: 600; color: #fff; padding: 12px 26px; border-radius: 11px; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+  button:hover { filter: brightness(1.1); }
+  button:disabled { opacity: .6; cursor: wait; }
+
+  .samples { margin-top: 14px; font-size: 13px; color: var(--muted); }
+  .samples a { color: var(--text); background: var(--panel); border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; margin: 0 3px; cursor: pointer; text-decoration: none; display: inline-block; }
+  .samples a:hover { border-color: var(--accent); }
+
+  #message { text-align: center; min-height: 24px; margin: 18px 0 0; color: var(--muted); }
+  #message.error { color: var(--high); }
+
+  #result { margin-top: 10px; animation: rise .4s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 24px; }
+  .top { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; }
+  .gauge { position: relative; width: 170px; height: 170px; flex: none; }
+  .gauge svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .gauge .track { stroke: var(--panel2); }
+  .gauge .bar { transition: stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1); }
+  .gauge .num { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  .gauge .num b { font-size: 42px; line-height: 1; }
+  .gauge .num small { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .verdict { flex: 1; min-width: 240px; }
+  .pill { display: inline-block; font-weight: 700; padding: 6px 14px; border-radius: 999px; font-size: 14px; }
+  .Low .pill, .pill.Low { background: rgba(46,204,143,.15); color: var(--low); }
+  .Medium .pill, .pill.Medium { background: rgba(245,166,35,.15); color: var(--med); }
+  .High .pill, .pill.High { background: rgba(255,92,108,.15); color: var(--high); }
+  .verdict h2 { margin: 12px 0 6px; font-size: 24px; word-break: break-all; }
+  .verdict p { margin: 0; color: var(--muted); line-height: 1.5; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 16px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+  .card .label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .6px; }
+  .card .label svg { width: 18px; height: 18px; stroke: var(--accent); }
+  .card .value { font-size: 26px; font-weight: 700; margin: 10px 0 4px; }
+  .card .sub { color: var(--muted); font-size: 14px; min-height: 20px; }
+  .chip { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 999px; margin-top: 8px; font-weight: 600; }
+  .chip.good { background: rgba(46,204,143,.15); color: var(--low); }
+  .chip.warn { background: rgba(245,166,35,.15); color: var(--med); }
+  .chip.bad { background: rgba(255,92,108,.15); color: var(--high); }
+  .chip.none { background: var(--panel2); color: var(--muted); }
+
+  h3 { margin: 0 0 14px; font-size: 18px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  li.reason { display: flex; gap: 12px; align-items: center; background: var(--panel2); border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; padding: 12px 14px; }
+  li.reason.high { border-left-color: var(--high); }
+  li.reason.medium { border-left-color: var(--med); }
+  li.reason.low { border-left-color: var(--accent); }
+  li.reason.clean { border-left-color: var(--low); }
+  li .txt { flex: 1; }
+  li .pts { font-weight: 700; font-size: 14px; padding: 3px 10px; border-radius: 8px; background: rgba(255,255,255,.06); white-space: nowrap; }
+
+  .disclaimer { margin-top: 16px; font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: flex-start; line-height: 1.5; }
+  .disclaimer svg { width: 16px; height: 16px; flex: none; margin-top: 2px; stroke: var(--med); }
+
+  footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; }
+  .infra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .infra .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--low); box-shadow: 0 0 8px var(--low); }
+  .infra span.item { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  .infra b { color: var(--text); font-weight: 600; }
+  @media (max-width: 520px) { form { flex-direction: column; } button { width: 100%; } .tag { display: none; } }
+</style>
 </head>
 <body>
-  <h1>LinkGuard</h1>
-  <form id="form">
-    <input id="link" placeholder="Paste a link or domain" required>
-    <button id="button">Check</button>
-  </form>
+<div class="wrap">
+  <nav>
+    <div class="brand">
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#7c5cff"/></linearGradient></defs>
+        <path d="M16 2l11 4v9c0 7-4.6 12.2-11 15C9.600 27.200 5 22 5 15V6l11-4z" fill="url(#g)"/>
+        <path d="M11 16l3.500 3.500L21 12.500" stroke="#fff" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      LinkGuard
+    </div>
+    <span class="tag">DevSecOps URL Risk Assessment</span>
+  </nav>
+
+  <section class="hero">
+    <h1>Check a link <span>before you click it</span></h1>
+    <p>Paste any link or domain. LinkGuard checks the domain's age, its certificate and common phishing patterns, then explains the score.</p>
+    <form id="form">
+      <input id="link" placeholder="example.com or https://example.com/page" autocomplete="off" spellcheck="false" required>
+      <button id="button">Check</button>
+    </form>
+    <div class="samples">Try:
+      <a data-s="github.com">github.com</a>
+      <a data-s="self-signed.badssl.com">self-signed.badssl.com</a>
+      <a data-s="paypa1-login.xyz">paypa1-login.xyz</a>
+    </div>
+  </section>
+
   <p id="message" role="status"></p>
 
   <section id="result" hidden>
-    <span id="badge"></span>
-    <div class="cards">
-      <div class="card"><small>Domain age</small><div id="domain"></div></div>
-      <div class="card"><small>Certificate</small><div id="cert"></div></div>
-      <div class="card"><small>Domain ending</small><div id="ending"></div></div>
+    <div class="panel top" id="top">
+      <div class="gauge">
+        <svg viewBox="0 0 120 120">
+          <circle class="track" cx="60" cy="60" r="52" fill="none" stroke-width="10"/>
+          <circle class="bar" id="bar" cx="60" cy="60" r="52" fill="none" stroke-width="10" stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
+        </svg>
+        <div class="num"><b id="score">0</b><small>out of 100</small></div>
+      </div>
+      <div class="verdict">
+        <span class="pill" id="pill"></span>
+        <h2 id="host"></h2>
+        <p id="summary"></p>
+      </div>
     </div>
-    <h2>Reasons</h2>
-    <ul id="reasons"></ul>
+
+    <div class="cards">
+      <div class="card">
+        <div class="label">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          Domain age
+        </div>
+        <div class="value" id="age"></div><div class="sub" id="ageSub"></div><span class="chip" id="ageChip"></span>
+      </div>
+      <div class="card">
+        <div class="label">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+          Certificate
+        </div>
+        <div class="value" id="cert"></div><div class="sub" id="certSub"></div><span class="chip" id="certChip"></span>
+      </div>
+      <div class="card">
+        <div class="label">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>
+          Domain ending
+        </div>
+        <div class="value" id="ending"></div><div class="sub" id="endingSub"></div><span class="chip" id="endingChip"></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h3>Why this score</h3>
+      <ul id="reasons"></ul>
+      <div class="disclaimer">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2L12 3z"/><path d="M12 10v5M12 18h.01"/></svg>
+        <span>These are risk indicators, not a final verdict. A low score does not guarantee a site is safe, and a high score does not prove it is malicious.</span>
+      </div>
+    </div>
   </section>
 
-  <p><small>These are risk indicators, not a final verdict.</small></p>
-  <footer>Pod: {{ infra.pod }} | Zone: {{ infra.zone }} | Version: {{ infra.version }}</footer>
+  <footer>
+    <div class="infra">
+      <span class="dot"></span>
+      <span class="item">Pod <b>{{ infra.pod }}</b></span>
+      <span class="item">Zone <b>{{ infra.zone }}</b></span>
+      <span class="item">Version <b>{{ infra.version }}</b></span>
+    </div>
+    <div>LinkGuard: A DevSecOps-Based Malicious URL Risk Assessment Framework</div>
+  </footer>
+</div>
 
-  <script>
-    const el = id => document.getElementById(id);
-    const days = n => n === null ? "Unknown" : n + " days";
+<script>
+  const el = id => document.getElementById(id);
+  const CIRC = 326.7;
+  const COLORS = { Low: "#2ecc8f", Medium: "#f5a623", High: "#ff5c6c" };
+  const SUMMARY = {
+    Low: "No strong warning signs were found by these checks.",
+    Medium: "Some warning signs were found. Be careful before entering any details.",
+    High: "Several warning signs were found. Avoid entering passwords or payment details."
+  };
 
-    el("form").addEventListener("submit", async event => {
-      event.preventDefault();
-      el("result").hidden = true;
-      el("message").textContent = "Checking...";
-      el("button").disabled = true;
-      try {
-        const reply = await fetch("/api/check", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ link: el("link").value })
-        });
-        if (reply.status === 429) throw new Error("Too many requests. Please wait.");
-        const data = await reply.json();
-        if (!reply.ok) throw new Error(data.error);
-        show(data);
-        el("message").textContent = "Result for " + data.host;
-      } catch (problem) {
-        el("message").textContent = problem.message;
-      } finally {
-        el("button").disabled = false;
-      }
-    });
+  function human(days) {
+    if (days === null || days === undefined) return null;
+    if (days < 60) return days + (days === 1 ? " day" : " days");
+    if (days < 730) return Math.round(days / 30) + " months";
+    return (days / 365).toFixed(1).replace(".0", "") + " years";
+  }
+  function chip(id, text, kind) { el(id).textContent = text; el(id).className = "chip " + kind; }
 
-    // textContent only: user-supplied text is never treated as HTML.
-    function show(data) {
-      el("badge").textContent = data.level + " risk (" + data.score + "/100)";
-      el("badge").className = data.level;
-      el("domain").textContent = days(data.domain_age_days);
-      el("cert").textContent = days(data.cert_age_days) + ", " + (data.cert_issuer || "issuer unknown");
-      el("ending").textContent = data.ending ? "." + data.ending : "None";
-      const items = data.reasons.length
-        ? data.reasons.map(r => r.text + " (+" + r.points + ")")
-        : ["No red flags found by these checks."];
-      el("reasons").replaceChildren(...items.map(text => {
-        const li = document.createElement("li");
-        li.textContent = text;
-        return li;
-      }));
-      el("result").hidden = false;
+  document.querySelectorAll(".samples a").forEach(a =>
+    a.addEventListener("click", () => { el("link").value = a.dataset.s; el("form").requestSubmit(); }));
+
+  el("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    el("result").hidden = true;
+    el("message").className = "";
+    el("message").textContent = "Checking...";
+    el("button").disabled = true;
+    try {
+      const reply = await fetch("/api/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link: el("link").value })
+      });
+      if (reply.status === 429) throw new Error("Too many requests. Please wait a moment.");
+      const data = await reply.json();
+      if (!reply.ok) throw new Error(data.error);
+      show(data);
+      el("message").textContent = "";
+    } catch (problem) {
+      el("message").className = "error";
+      el("message").textContent = problem.message;
+    } finally {
+      el("button").disabled = false;
     }
-  </script>
+  });
+
+  // textContent only: user-supplied text is never treated as HTML.
+  function show(d) {
+    const color = COLORS[d.level];
+    el("result").hidden = false;
+    el("top").className = "panel top " + d.level;
+    el("pill").textContent = d.level + " risk";
+    el("host").textContent = d.host;
+    el("summary").textContent = SUMMARY[d.level] + (d.resolves ? "" : " This domain did not resolve, so only its name could be checked.");
+    el("score").textContent = d.score;
+    el("score").style.color = color;
+    el("bar").style.stroke = color;
+    el("bar").style.strokeDashoffset = CIRC;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el("bar").style.strokeDashoffset = CIRC * (1 - d.score / 100);
+    }));
+
+    // Domain age
+    const age = human(d.domain_age_days);
+    el("age").textContent = age || "Unknown";
+    el("ageSub").textContent = d.domain_age_days === null ? "Registry gave no date" : d.domain_age_days + " days since registration";
+    if (d.domain_age_days === null) chip("ageChip", "Not available", "none");
+    else if (d.domain_age_days < 30) chip("ageChip", "Very new", "bad");
+    else if (d.domain_age_days < 180) chip("ageChip", "Fairly new", "warn");
+    else chip("ageChip", "Established", "good");
+
+    // Certificate
+    el("cert").textContent = human(d.cert_age_days) || "None";
+    el("certSub").textContent = d.cert_issuer ? "Issued by " + d.cert_issuer : (d.resolves ? "No certificate read" : "Domain does not resolve");
+    if (d.cert_trusted === true) chip("certChip", "Trusted", "good");
+    else if (d.cert_trusted === false) chip("certChip", "Not trusted", "bad");
+    else chip("certChip", "No HTTPS data", "none");
+
+    // Ending
+    el("ending").textContent = d.ending ? "." + d.ending : "None";
+    el("endingSub").textContent = d.ending ? "Top-level domain" : "Not a normal domain name";
+    if (!d.ending) chip("endingChip", "Unusual", "warn");
+    else if (d.ending_risky) chip("endingChip", "Often abused", "warn");
+    else chip("endingChip", "Common", "good");
+
+    // Reasons
+    const items = d.reasons.length ? d.reasons : [{ text: "No red flags found by these checks.", points: 0 }];
+    el("reasons").replaceChildren(...items.map(r => {
+      const li = document.createElement("li");
+      li.className = "reason " + (r.points === 0 ? "clean" : r.points >= 30 ? "high" : r.points >= 15 ? "medium" : "low");
+      const text = document.createElement("span");
+      text.className = "txt";
+      text.textContent = r.text;
+      li.append(text);
+      if (r.points > 0) {
+        const pts = document.createElement("span");
+        pts.className = "pts";
+        pts.textContent = "+" + r.points;
+        li.append(pts);
+      }
+      return li;
+    }));
+  }
+</script>
 </body>
 </html>
