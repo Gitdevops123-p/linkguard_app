@@ -10,6 +10,8 @@ import tldextract
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 
+from lists import DIGITS, imitated_site, rank_of
+from reputation import safe_browsing
 from safety import DomainNotFound, parse_link, safe_ip
 
 # Use the suffix list bundled with tldextract (no download at runtime).
@@ -86,27 +88,32 @@ def is_ip(host):
 
 
 def lookalike(host, label):
-    """Return a reason if the host seems to imitate a well-known brand."""
+    """Return (reason, points) if the host seems to imitate a well-known brand."""
     if label in BRANDS:
         return None
-    for token in host.replace("-", ".").split("."):
-        plain = token.translate(str.maketrans("013", "ole"))
+    tokens = host.replace("-", ".").split(".")
+    for token in tokens:  # 1) brands you listed by hand
+        plain = token.translate(DIGITS)
         for brand in BRANDS:
             if token == brand:
-                return f"Uses the name '{brand}' on a different domain"
+                return f"Uses the name '{brand}' on a different domain", 35
             if plain == brand or (len(token) >= 5 and SequenceMatcher(None, token, brand).ratio() >= 0.85):
-                return f"'{token}' looks like '{brand}'"
+                return f"'{token}' looks like '{brand}'", 35
+    for token in tokens:  # 2) typos of popular sites from the Tranco list
+        popular = imitated_site(token)
+        if popular:
+            return f"'{token}' looks like the popular site '{popular}'", 25
     return None
 
 
-def rule_checks(host, parts, label, ending):
+def rule_checks(host, parts, label, ending, popular=False):
     flags = []
     if is_ip(host):
         flags.append(("Uses an IP address instead of a domain name", 30))
     else:
-        imitation = lookalike(host, label)
+        imitation = None if popular else lookalike(host, label)
         if imitation:
-            flags.append((imitation, 35))
+            flags.append(imitation)
         if ending.split(".")[-1] in RISKY_ENDINGS:
             flags.append((f"Domain ending .{ending} is often abused", 15))
         if "xn--" in host:
@@ -146,6 +153,15 @@ def level_for(score):
     return "High" if score >= 60 else "Medium" if score >= 30 else "Low"
 
 
+def urls_to_check(host, parts):
+    """The addresses sent to the reputation service: the site itself and the full link."""
+    urls = [f"{parts.scheme}://{host}/"]
+    full = parts.geturl()
+    if full.rstrip("/") != urls[0].rstrip("/") and len(full) <= 2048:
+        urls.append(full)
+    return urls
+
+
 def assess(text):
     host, parts = parse_link(text)
     try:
@@ -154,11 +170,23 @@ def assess(text):
         ip = None  # not live, but the name itself can still be judged
     name = extract(host)
     registered = f"{name.domain}.{name.suffix}" if name.domain and name.suffix else None
+    rank = rank_of(host)
 
     empty_cert = {"reachable": False, "trusted": None, "age_days": None, "issuer": None}
     domain = rdap_lookup(registered) if registered else {"age_days": None, "expires_in_days": None}
     cert = certificate_info(ip, host) if ip else empty_cert
-    flags = rule_checks(host, parts, name.domain, name.suffix) + age_flags(domain, cert, ip is not None)
+    flags = (rule_checks(host, parts, name.domain, name.suffix, rank is not None)
+             + age_flags(domain, cert, ip is not None))
+
+    status, kind = safe_browsing(urls_to_check(host, parts))
+    if status == "listed":
+        flags.append((f"Google Safe Browsing lists this link as {kind}", 70))
+    elif status == "clear":
+        flags.append(("Not listed by Google Safe Browsing (this does not prove it is safe)", 0))
+    if rank is not None:
+        flags.append((f"Popular site: ranked #{rank:,} in the Tranco top list", 0))
+
+    flags.sort(key=lambda flag: -flag[1])  # biggest reasons first
     score = min(sum(points for _, points in flags), 100)
 
     return {
@@ -172,5 +200,7 @@ def assess(text):
         "cert_trusted": cert["trusted"],
         "ending": name.suffix or None,
         "ending_risky": bool(name.suffix) and name.suffix.split(".")[-1] in RISKY_ENDINGS,
+        "popular_rank": rank,
+        "safe_browsing": status,
         "reasons": [{"text": reason, "points": points} for reason, points in flags],
     }

@@ -20,3 +20,6 @@ If activation is blocked, run this once in the same window, then activate again:
 - templates/index.html: the web page
 
 The points and limits in checks.py are starting values. Tune them after testing.
+
+## CHALLENGES
+See [CHALLENGES.md](CHALLENGES.md) for problems faced and how they were solved.
